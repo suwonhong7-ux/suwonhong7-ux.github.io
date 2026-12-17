@@ -1353,6 +1353,7 @@
       if (titleEl) titleEl.value = note.title || '';
       if (contentEl) contentEl.value = note.content || '';
       if (dateEl) dateEl.textContent = `LAST UPDATED: ${note.updatedAt || '--'}`;
+      renderAttachments(note);
     }
 
     function createNewNote() {
@@ -1408,7 +1409,122 @@
     }
 
     function triggerAttachmentPicker() { document.getElementById('file-attachment-input')?.click(); }
-    function handleFileAttachments() { showToast('첨부 기능이 준비되었습니다.'); }
+
+    function handleFileAttachments(event) {
+      const files = Array.from(event.target.files || []);
+      if (!files.length) return;
+      const note = notes.find(n => n.id === activeNoteId);
+      if (!note) return;
+      if (!Array.isArray(note.attachments)) note.attachments = [];
+
+      const maxFileSize = 700 * 1024; // Firestore 문서 1MB 제한 보호 (700KB)
+      let addedCount = 0;
+
+      files.forEach(file => {
+        if (file.size > maxFileSize) {
+          showToast(`"${file.name}" 파일이 700KB를 초과합니다.`);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          note.attachments.push({
+            id: 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+            name: file.name,
+            type: file.type || 'application/octet-stream',
+            size: file.size,
+            dataUrl: reader.result
+          });
+          note.updatedAt = new Date().toLocaleString();
+          note.updatedMs = Date.now();
+          localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+          if (window.cloudSaveNote) window.cloudSaveNote(note);
+          renderAttachments(note);
+          updateStorageGauge();
+          addedCount++;
+          showToast(`${addedCount}개 파일이 첨부되었습니다.`);
+        };
+        reader.readAsDataURL(file);
+      });
+
+      event.target.value = '';
+    }
+
+    function renderAttachments(note) {
+      const section = document.getElementById('attachments-section');
+      const grid = document.getElementById('attachments-grid');
+      const countEl = document.getElementById('attachment-count');
+      if (!section || !grid) return;
+
+      const list = Array.isArray(note?.attachments) ? note.attachments : [];
+      if (countEl) countEl.textContent = String(list.length);
+
+      if (list.length === 0) {
+        section.classList.add('hidden');
+        grid.innerHTML = '';
+        return;
+      }
+
+      section.classList.remove('hidden');
+      grid.innerHTML = list.map((att, idx) => {
+        const isImg = (att.type || '').startsWith('image/');
+        const kb = ((att.size || 0) / 1024).toFixed(1);
+        return `
+          <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-void/60 border border-skycore/30">
+            <div class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer" onclick="openAttachment(${idx})">
+              ${isImg
+                ? `<img src="${att.dataUrl}" alt="${att.name}" class="w-9 h-9 rounded-lg object-cover border border-skycore/40 shrink-0" />`
+                : `<div class="w-9 h-9 rounded-lg bg-skycore/20 border border-skycore/40 flex items-center justify-center text-skycore shrink-0"><i class="fa-solid fa-file text-sm"></i></div>`
+              }
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold text-white truncate">${att.name}</div>
+                <div class="text-[9px] font-mono text-skylight/60">${kb} KB</div>
+              </div>
+            </div>
+            <button type="button" onclick="deleteAttachment(${idx})" title="첨부 삭제"
+              class="p-1.5 rounded-lg text-skylight/50 hover:text-red-400 hover:bg-red-500/15 transition shrink-0">
+              <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openAttachment(idx) {
+      const note = notes.find(n => n.id === activeNoteId);
+      const att = note?.attachments?.[idx];
+      if (!att || !att.dataUrl) return;
+
+      if ((att.type || '').startsWith('image/')) {
+        const modal = document.getElementById('image-modal');
+        const img = document.getElementById('image-modal-src');
+        if (img && modal) {
+          img.src = att.dataUrl;
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        }
+      } else {
+        const a = document.createElement('a');
+        a.href = att.dataUrl;
+        a.download = att.name || 'attachment';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+    }
+
+    function deleteAttachment(idx) {
+      const note = notes.find(n => n.id === activeNoteId);
+      if (!note || !Array.isArray(note.attachments)) return;
+      note.attachments.splice(idx, 1);
+      note.updatedAt = new Date().toLocaleString();
+      note.updatedMs = Date.now();
+      localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+      if (window.cloudSaveNote) window.cloudSaveNote(note);
+      renderAttachments(note);
+      updateStorageGauge();
+      showToast('첨부 파일이 삭제되었습니다.');
+    }
+
     function sendNoteToAI() {
       const note = notes.find(n => n.id === activeNoteId);
       if (!note) return;
