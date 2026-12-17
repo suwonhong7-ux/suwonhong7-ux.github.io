@@ -826,17 +826,11 @@
         } else {
           await signInAnonymously(auth);
         }
-
         currentUser = auth.currentUser;
-        if (!currentUser) {
-          updateCloudBadge(false, 'LOCAL ONLY');
-          return;
-        }
-
         cloudAvailable = true;
         updateCloudBadge(true, 'CLOUD SYNCED');
 
-        const notesCol = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'notes');
+        const notesCol = collection(db, 'artifacts', appId, 'public', 'data', 'notes');
         onSnapshot(notesCol, (snapshot) => {
           const cloudNotes = [];
           snapshot.forEach(d => {
@@ -860,7 +854,7 @@
     window.cloudSaveNote = async function (note) {
       if (!cloudAvailable || !db || !currentUser) return;
       try {
-        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', note.id);
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'notes', note.id);
         await setDoc(ref, {
           tag: note.tag || 'PROJECT',
           title: note.title || '',
@@ -878,7 +872,7 @@
     window.cloudDeleteNote = async function (noteId) {
       if (!cloudAvailable || !db || !currentUser) return;
       try {
-        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', noteId);
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'notes', noteId);
         await deleteDoc(ref);
       } catch (err) {
         console.error('Cloud delete error:', err);
@@ -888,7 +882,7 @@
     window.cloudSaveTodos = async function (todosArray) {
       if (!cloudAvailable || !db || !currentUser) return;
       try {
-        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', 'suwon_todo_list');
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'notes', 'suwon_todo_list');
         await setDoc(ref, {
           isTodoDoc: true,
           todos: todosArray || [],
@@ -902,7 +896,7 @@
     window.cloudSavePlaylist = async function (playlistArray) {
       if (!cloudAvailable || !db || !currentUser) return;
       try {
-        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', 'suwon_playlist_doc');
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'notes', 'suwon_playlist_doc');
         await setDoc(ref, {
           isPlaylistDoc: true,
           tracks: (playlistArray || []).map(t => ({
@@ -913,6 +907,20 @@
         });
       } catch (err) {
         console.error('Cloud save playlist error:', err);
+      }
+    };
+
+    window.cloudSaveSettings = async function (settingsObj) {
+      if (!cloudAvailable || !db || !currentUser) return;
+      try {
+        const ref = doc(db, 'artifacts', appId, 'public', 'data', 'notes', 'suwon_settings_doc');
+        await setDoc(ref, {
+          isSettingsDoc: true,
+          pin: settingsObj.pin || '',
+          updatedMs: Date.now()
+        }, { merge: true });
+      } catch (err) {
+        console.error('Cloud save settings error:', err);
       }
     };
 
@@ -1201,6 +1209,10 @@
     }
 
     window.onCloudNotesReceived = function (cloudDocs) {
+      const settingsDoc = cloudDocs.find(d => d.id === 'suwon_settings_doc' || d.isSettingsDoc);
+      if (settingsDoc && settingsDoc.pin && /^\d{4}$/.test(settingsDoc.pin)) {
+        localStorage.setItem(STORAGE_KEYS.PIN, settingsDoc.pin);
+      }
       const todoDoc = cloudDocs.find(d => d.id === 'suwon_todo_list' || d.isTodoDoc);
       if (todoDoc && Array.isArray(todoDoc.todos)) {
         todos = todoDoc.todos;
@@ -1211,7 +1223,11 @@
       if (playlistDoc && Array.isArray(playlistDoc.tracks)) {
         syncPlaylistFromCloud(playlistDoc.tracks);
       }
-      const regularNotes = cloudDocs.filter(d => d.id !== 'suwon_todo_list' && !d.isTodoDoc && d.id !== 'suwon_playlist_doc' && !d.isPlaylistDoc);
+      const regularNotes = cloudDocs.filter(d =>
+        d.id !== 'suwon_todo_list' && !d.isTodoDoc &&
+        d.id !== 'suwon_playlist_doc' && !d.isPlaylistDoc &&
+        d.id !== 'suwon_settings_doc' && !d.isSettingsDoc
+      );
       if (regularNotes.length > 0) {
         notes = regularNotes.map(n => n.tag === 'LOG' ? { ...n, tag: 'Variants' } : n);
         localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
@@ -1573,14 +1589,17 @@
     function saveSettings() {
       const pin = (document.getElementById('setting-pin-input')?.value || '').trim();
       const apiKey = (document.getElementById('setting-apikey-input')?.value || '').trim();
-      if (pin && /^\d{4}$/.test(pin)) localStorage.setItem(STORAGE_KEYS.PIN, pin);
+      if (pin && /^\d{4}$/.test(pin)) {
+        localStorage.setItem(STORAGE_KEYS.PIN, pin);
+        if (window.cloudSaveSettings) window.cloudSaveSettings({ pin });
+      }
       if (apiKey) localStorage.setItem(STORAGE_KEYS.API_KEY, apiKey);
       const aiBadge = document.getElementById('ai-mode-badge');
       if (aiBadge) {
         aiBadge.textContent = localStorage.getItem(STORAGE_KEYS.API_KEY) ? 'GEMINI_LIVE' : 'LOCAL_CORE';
       }
       closeSettingsModal();
-      showToast('설정이 저장되었습니다.');
+      showToast('설정이 저장 및 동기화되었습니다.');
     }
     function closeImageModal() {
       document.getElementById('image-modal')?.classList.add('hidden');
