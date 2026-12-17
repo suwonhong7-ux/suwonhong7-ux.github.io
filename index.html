@@ -354,9 +354,9 @@
               class="cat-tab-btn py-2 px-1 rounded-xl border text-center transition bg-white/5 border-skycore/25 text-skylight hover:bg-white/10">
               <div class="text-[10px] font-mono font-bold">IDEA</div>
             </button>
-            <button type="button" onclick="selectCategoryTab('LOG')" data-cat="LOG"
+            <button type="button" onclick="selectCategoryTab('Variants')" data-cat="Variants"
               class="cat-tab-btn py-2 px-1 rounded-xl border text-center transition bg-white/5 border-skycore/25 text-skylight hover:bg-white/10">
-              <div class="text-[10px] font-mono font-bold">LOG</div>
+              <div class="text-[10px] font-mono font-bold">Variants</div>
             </button>
           </div>
         </aside>
@@ -397,7 +397,7 @@
                 <select id="editor-tag" onchange="saveCurrentNote()" class="px-2 py-1 rounded-lg bg-skycore/20 border border-skycore/50 text-skylight font-mono text-[11px] font-bold focus:outline-none">
                   <option value="PROJECT" class="bg-panel text-white">PROJECT</option>
                   <option value="IDEA" class="bg-panel text-white">IDEA</option>
-                  <option value="LOG" class="bg-panel text-white">LOG</option>
+                  <option value="Variants" class="bg-panel text-white">Variants</option>
                 </select>
                 <input id="editor-title" type="text" oninput="saveCurrentNote()" placeholder="프로젝트 제목..."
                   class="w-full bg-transparent text-sm sm:text-base font-bold text-white placeholder-skylight/35 focus:outline-none" />
@@ -947,23 +947,30 @@
     let isNoteEditorOpen = false;
     let chatMessages = [];
     let toastTimer = null;
+    let sharedAudioCtx = null;
 
     function playKeyBeep() {
       if (!soundEnabled) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        const ctx = new AudioCtx();
+        if (!sharedAudioCtx) {
+          sharedAudioCtx = new AudioCtx();
+        }
+        if (sharedAudioCtx.state === 'suspended') {
+          sharedAudioCtx.resume();
+        }
+        const ctx = sharedAudioCtx;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(640, ctx.currentTime);
-        gain.gain.setValueAtTime(0.03, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.06);
+        osc.frequency.setValueAtTime(720, ctx.currentTime);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.08);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.06);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.08);
       } catch (e) {}
     }
 
@@ -1184,6 +1191,8 @@
           updatedMs: Date.now(),
           attachments: []
         }];
+      } else {
+        notes = notes.map(n => n.tag === 'LOG' ? { ...n, tag: 'Variants' } : n);
       }
       activeNoteId = notes[0].id;
       selectCategoryTab('PROJECT');
@@ -1204,7 +1213,7 @@
       }
       const regularNotes = cloudDocs.filter(d => d.id !== 'suwon_todo_list' && !d.isTodoDoc && d.id !== 'suwon_playlist_doc' && !d.isPlaylistDoc);
       if (regularNotes.length > 0) {
-        notes = regularNotes;
+        notes = regularNotes.map(n => n.tag === 'LOG' ? { ...n, tag: 'Variants' } : n);
         localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
         renderNotesList();
         renderActiveNote();
@@ -1718,44 +1727,6 @@
       savePlaylistToCloud();
     }
 
-    function moveTrackOrder(index, direction) {
-      const target = index + direction;
-      if (target < 0 || target >= localPlaylist.length) return;
-      playKeyBeep();
-      const temp = localPlaylist[index];
-      localPlaylist[index] = localPlaylist[target];
-      localPlaylist[target] = temp;
-
-      if (currentTrackIdx === index) currentTrackIdx = target;
-      else if (currentTrackIdx === target) currentTrackIdx = index;
-
-      updateMusicUI();
-      renderPlaylistDrawer();
-    }
-
-    function removeTrackFromPlaylist(index) {
-      playKeyBeep();
-      const audioEl = document.getElementById('local-audio-el');
-      const [removed] = localPlaylist.splice(index, 1);
-      if (removed && removed.url) URL.revokeObjectURL(removed.url);
-
-      if (localPlaylist.length === 0) {
-        currentTrackIdx = -1;
-        if (audioEl) {
-          audioEl.pause();
-          audioEl.removeAttribute('src');
-        }
-      } else if (index === currentTrackIdx) {
-        const nextIdx = index >= localPlaylist.length ? 0 : index;
-        loadLocalTrack(nextIdx, !audioEl?.paused);
-      } else if (index < currentTrackIdx) {
-        currentTrackIdx -= 1;
-      }
-
-      updateMusicUI();
-      renderPlaylistDrawer();
-    }
-
     function formatAudioTime(sec) {
       if (!isFinite(sec) || sec < 0) return '0:00';
       const m = Math.floor(sec / 60);
@@ -1789,26 +1760,28 @@
       const files = Array.from(event.target.files || []);
       if (!files.length) return;
 
-      const wasEmpty = localPlaylist.length === 0;
+      let firstLinkedIdx = -1;
       files.forEach(file => {
         const cleanName = file.name.replace(/\.[^/.]+$/, '');
-        const existing = localPlaylist.find(t => t.name === cleanName && !t.url);
+        const existingIdx = localPlaylist.findIndex(t => t.name === cleanName && !t.url);
         const blobUrl = URL.createObjectURL(file);
-        if (existing) {
-          existing.url = blobUrl;
+        if (existingIdx !== -1) {
+          localPlaylist[existingIdx].url = blobUrl;
+          if (firstLinkedIdx === -1) firstLinkedIdx = existingIdx;
         } else {
           localPlaylist.push({
             id: 'trk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
             name: cleanName,
             url: blobUrl
           });
+          if (firstLinkedIdx === -1) firstLinkedIdx = localPlaylist.length - 1;
         }
       });
 
       event.target.value = '';
       playKeyBeep();
-      if (wasEmpty) {
-        loadLocalTrack(0, true);
+      if (currentTrackIdx === -1 || !localPlaylist[currentTrackIdx]?.url) {
+        loadLocalTrack(firstLinkedIdx !== -1 ? firstLinkedIdx : 0, true);
       } else {
         updateMusicUI();
       }
@@ -1827,9 +1800,14 @@
         showToast(`"${track.name}" 음원 파일을 '파일 추가'로 연결해 주세요.`);
         return;
       }
+      audioEl.volume = 1.0;
+      audioEl.muted = false;
       audioEl.src = track.url;
       if (autoPlay) {
-        audioEl.play().catch(() => {});
+        audioEl.play().catch((err) => {
+          console.warn('Audio play blocked:', err);
+          showToast('브라우저에서 재생이 차단되었습니다. 재생 버튼(▶)을 한 번 눌러주세요.');
+        });
       }
       updateMusicUI();
     }
@@ -1842,9 +1820,13 @@
         return;
       }
       playKeyBeep();
+      audioEl.volume = 1.0;
+      audioEl.muted = false;
       if (audioEl.paused) {
-        if (!audioEl.src) loadLocalTrack(0, true);
-        else audioEl.play().catch(() => {});
+        if (!audioEl.src) loadLocalTrack(currentTrackIdx >= 0 ? currentTrackIdx : 0, true);
+        else audioEl.play().catch(() => {
+          showToast('재생할 수 없는 음원 파일이거나 브라우저에서 차단되었습니다.');
+        });
       } else {
         audioEl.pause();
       }
